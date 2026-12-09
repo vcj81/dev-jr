@@ -1,6 +1,6 @@
 ---
 name: dev-commit-push
-description: Commit + push das últimas alterações no git. Lista os arquivos alterados e propõe a mensagem de commit para aprovação ou edição do usuário ANTES de commitar. O push NUNCA é automático — é sempre perguntado em separado, depois do commit. Antes de commitar, garante que cada linha/bloco de código alterado tenha comentário de rastreio (Autor/Data/Hora + o que mudou), substituindo comentários de alterações anteriores daquele trecho, sem texto explicativo no começo de páginas, classes ou arquivos — perguntando se ainda não foi feito no momento da alteração. Usar quando o usuário pedir para commitar/enviar alterações ao git ou invocar /dev-commit-push.
+description: Commit + push das últimas alterações no git. Lista os arquivos alterados e propõe a mensagem de commit para aprovação ou edição do usuário ANTES de commitar. O push NUNCA é automático — é sempre perguntado em separado, depois do commit. Antes de commitar, garante que cada linha/bloco de código alterado tenha comentário de rastreio (Autor/Data/Hora + o que mudou), substituindo comentários de alterações anteriores daquele trecho, sem texto explicativo no começo de páginas, classes ou arquivos — perguntando se ainda não foi feito no momento da alteração. Ao commitar direto na MAIN, sempre confere se a branch DEV tem commits ainda não promovidos e pergunta ao usuário como seguir. Usar quando o usuário pedir para commitar/enviar alterações ao git ou invocar /dev-commit-push.
 ---
 
 # Commit + Push com aprovação prévia
@@ -11,11 +11,31 @@ Fluxo obrigatório — NUNCA commitar ou fazer push antes da aprovação explíc
 
 Antes de levantar alterações, perguntar com AskUserQuestion o modo desta rodada:
 
-- **Commitar direto na branch atual/MAIN** — fluxo padrão de sempre, segue normal pros passos 1–8, push final em `origin/main` (ou branch atual).
+- **Commitar direto na branch atual/MAIN** — fluxo padrão de sempre, segue normal pros passos 1–8, push final em `origin/main` (ou branch atual). Se a branch atual for a `DEV`, este modo leva o commit para a `main`: `git checkout main` antes de seguir (as alterações não commitadas vão junto; se o git bloquear o checkout, avisar e parar). Quando a branch de trabalho for `main`, rodar **sempre** a checagem 0.1 antes do passo 1.
 - **Salvar na branch DEV** — pra ir acumulando pequenas alterações antes de validar. Se a branch `DEV` não existir localmente, criar com `git checkout -b DEV` a partir do estado atual; se já existir, `git checkout DEV` (avisar se houver mudanças não commitadas impedindo o checkout). Commit segue passos 1–5 normalmente. No passo 6, o push é pra `origin/DEV`, não `origin/main`.
 - **Promover DEV → MAIN** — quando as alterações acumuladas em DEV já foram validadas. Confirmar que a branch `DEV` existe e tem commits à frente de `main` (`git log main..DEV --oneline`), mostrar a lista pro usuário, perguntar aprovação, e só então: `git checkout main`, `git merge DEV` (sem `--no-ff` a menos que o usuário peça), e seguir pro passo 6 (push de main) usando o fluxo normal. Não apagar a branch DEV automaticamente — só perguntar se quer apagar depois do merge confirmado.
 
 Guardar o modo escolhido e a branch de trabalho resultante — os passos seguintes usam essa branch em vez de assumir `main` fixo.
+
+### 0.1. Commit direto na MAIN: checar pendências da DEV (sempre)
+
+Commit direto na `main` com alterações acumuladas na `DEV` ainda não promovidas faz as duas branches divergirem — e o usuário pode nem lembrar que a DEV tinha coisa esperando. Por isso, sempre que a branch de trabalho for `main`, conferir a DEV **antes do passo 1** — inclusive quando não há nada para commitar e só o push está pendente.
+
+1. Atualizar as referências do remoto, sem mexer em nada local: `git fetch origin --prune --quiet`. Se falhar (sem rede ou sem remoto), seguir só com as refs locais e dizer isso ao usuário.
+2. Ver quais refs existem: `git rev-parse --verify --quiet refs/heads/DEV`, `refs/remotes/origin/DEV` e `refs/remotes/origin/main`. Se não houver `DEV` nem local nem no remoto, seguir para o passo 1 sem perguntar.
+3. Listar os commits da DEV que ainda não estão na main, local ou remota, passando só as refs que existem:
+
+   ```powershell
+   git log --oneline --no-merges DEV origin/DEV --not main origin/main
+   ```
+
+   O `--no-merges` evita alarme falso quando a DEV só recebeu um merge da main. Para marcar os que ainda só existem na máquina: `git log --oneline DEV --not origin/DEV` (quando `origin/DEV` existir).
+4. **Lista vazia** → informar em uma linha ("DEV sem alterações pendentes para a MAIN") e seguir para o passo 1.
+5. **Lista com commits** → **não seguir sem a decisão do usuário.** Colar em markdown, imediatamente antes do AskUserQuestion, a quantidade e a lista `hash mensagem` dos commits pendentes na DEV (marcando os que ainda não foram enviados ao remoto), e repetir a mesma lista no `preview` de cada opção. Perguntar `A DEV tem N commits ainda não promovidos para a MAIN. Como seguir?`, com as opções:
+   - **Promover DEV → MAIN antes** — executar o modo "Promover DEV → MAIN" (com a aprovação dele) e depois voltar ao passo 1 para commitar as alterações atuais na `main`. Se o git bloquear o merge por causa de alterações não commitadas, avisar e parar; não usar `git stash` sem o usuário pedir.
+   - **Commitar só na MAIN mesmo assim** — seguir normalmente para o passo 1; a DEV continua pendente (lembrar no passo 7).
+   - **Salvar na DEV em vez da MAIN** — trocar para o modo "Salvar na branch DEV" e seguir por ele.
+   - **Cancelar** — encerrar sem commitar nem enviar nada.
 
 ## 1. Levantar alterações
 
@@ -173,6 +193,7 @@ Perguntar com AskUserQuestion: enviar agora (`git push origin <branch>`) / não 
 - Mostrar hashes dos commits criados e, se houve push, o range enviado
 - Confirmar `git status` limpo; `git log origin/main..HEAD` deve estar vazio se o push foi feito — se o usuário recusou o push, dizer explicitamente quantos commits seguem locais
 - Se algum `.csp`/`.cls` commitado ainda não foi compilado no servidor, lembrar o usuário
+- Se no passo 0.1 o usuário escolheu commitar só na MAIN com a DEV pendente, lembrar: a DEV segue com N commits aguardando promoção, e a `main` agora tem commits que a DEV não tem — o modo "Promover DEV → MAIN" junta os dois lados
 - Se o repositório for um plugin do Claude Code (existe `.claude-plugin/marketplace.json` ou `.claude-plugin/plugin.json` na raiz) e o commit alterou arquivos do plugin, lembrar: instalação não atualiza sozinha em outras máquinas/projetos — rodar `/plugin marketplace update <nome-marketplace>` e `/plugin update <nome-plugin>` em cada uma para pegar a mudança
 
 ## 8. Sugerir o deploy
