@@ -1,0 +1,2 @@
+# sh nao roda com CRLF: sem isto o autocrlf do Git no Windows quebraria os hooks
+*.sh text eol=lf

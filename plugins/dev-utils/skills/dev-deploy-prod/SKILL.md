@@ -9,6 +9,10 @@ Envia itens ao servidor de produção do repositório atual via API Atelier e co
 
 Este skill roda de um plugin compartilhado entre repositórios — `deploy.py` fica instalado uma vez só, mas config/segredos/backups são sempre locais a cada repositório onde é usado (nunca dentro do plugin). Todo comando abaixo deve ser executado com o diretório de trabalho na **raiz do repositório alvo** (onde fica a pasta `src/`).
 
+## Sistema operacional
+
+`python` nos comandos abaixo vale para o Windows. No macOS/Linux use `python3` (lá `python` não existe) — conferir o sistema no ambiente da sessão ou com `uname -s`, sem perguntar ao usuário. Se o macOS responder que faltam as ferramentas de desenvolvedor, pedir ao usuário para rodar `xcode-select --install`.
+
 ## Configuração
 
 Servidor/credenciais em `<raiz do repo>/.claude/dev-deploy-prod/.env` (NÃO versionado). Se o arquivo não existir:

@@ -7,6 +7,17 @@ description: Commit + push das últimas alterações no git. Lista os arquivos a
 
 Fluxo obrigatório — NUNCA commitar ou fazer push antes da aprovação explícita do usuário. Commit e push são **duas aprovações separadas**: aprovar o commit nunca autoriza o push.
 
+## Sistema operacional
+
+Identificar o sistema no ambiente da sessão (ou com `uname -s`), sem perguntar ao usuário, e usar a coluna correspondente. Os comandos `git` e `gh` são iguais nos dois.
+
+| Para | Windows (PowerShell) | macOS/Linux |
+|---|---|---|
+| Data/hora | `Get-Date -Format "dd/MM/yyyy HH:mm"` | `date "+%d/%m/%Y %H:%M"` |
+| Python | `python` | `python3` |
+
+No Windows, se a ferramenta disponível for o Bash (Git Bash), usar `date` como no macOS e manter `python`.
+
 ## 0. Escolher modo de trabalho (sempre perguntar primeiro)
 
 Antes de levantar alterações, perguntar com AskUserQuestion o modo desta rodada:
@@ -25,7 +36,7 @@ Commit direto na `main` com alterações acumuladas na `DEV` ainda não promovid
 2. Ver quais refs existem: `git rev-parse --verify --quiet refs/heads/DEV`, `refs/remotes/origin/DEV` e `refs/remotes/origin/main`. Se não houver `DEV` nem local nem no remoto, seguir para o passo 1 sem perguntar.
 3. Listar os commits da DEV que ainda não estão na main, local ou remota, passando só as refs que existem:
 
-   ```powershell
+   ```
    git log --oneline --no-merges DEV origin/DEV --not main origin/main
    ```
 
@@ -81,7 +92,7 @@ Considerar apenas arquivos de **código** já existentes (modificados). Ficam de
 
 Autor — usuário do GitHub, resolvido nesta ordem (para no primeiro que retornar valor não vazio):
 
-```powershell
+```
 gh api user --jq ".login"   # 1º: login real do GitHub (se o gh CLI estiver instalado e autenticado)
 git config user.name        # 2º: fallback
 ```
@@ -90,8 +101,9 @@ Se os dois falharem ou vierem vazios, perguntar o usuário do GitHub antes de in
 
 Data/hora:
 
-```powershell
-Get-Date -Format "dd/MM/yyyy HH:mm"
+```
+Get-Date -Format "dd/MM/yyyy HH:mm"   # Windows (PowerShell)
+date "+%d/%m/%Y %H:%M"                # macOS/Linux
 ```
 
 Resolver autor e data/hora **uma vez por rodada** e usar o mesmo par em todos os blocos daquela rodada.
@@ -139,8 +151,9 @@ Se houver faltantes ou itens a corrigir, perguntar com AskUserQuestion antes de 
 
 Pega cedo o que depois "desconfigura" labels em produção (Padrões de Projeto, seção de acentuação). Rodar o verificador do deploy nos arquivos de texto novos/modificados que vão entrar no commit (deletados ficam de fora; binários ele mesmo ignora):
 
-```powershell
-python "<base directory>/../dev-deploy-prod/acentuacao.py" <arquivo1> <arquivo2> ...
+```
+python "<base directory>/../dev-deploy-prod/acentuacao.py" <arquivo1> <arquivo2> ...    # Windows
+python3 "<base directory>/../dev-deploy-prod/acentuacao.py" <arquivo1> <arquivo2> ...   # macOS/Linux
 ```
 
 (`<base directory>` = caminho mostrado em "Base directory for this skill" — o script fica na skill vizinha `dev-deploy-prod`.)

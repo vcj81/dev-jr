@@ -1,17 +1,17 @@
 {
-  "description": "Notification/Stop: som + notificacao do Windows. SessionStart: atualiza sozinho o plugin dev-utils quando ha versao nova na marketplace dev-jr e injeta os Padroes de Projeto (instrucoes/padroes-projeto.md) como instrucoes da sessao.",
+  "description": "Todos passam por scripts/run-hook.sh, que detecta o SO (Windows -> .ps1, macOS -> .sh). Notification/Stop: som + notificacao do sistema. SessionStart: atualiza sozinho o plugin dev-utils quando ha versao nova na marketplace dev-jr e injeta os Padroes de Projeto (instrucoes/padroes-projeto.md) como instrucoes da sessao.",
   "hooks": {
     "SessionStart": [
       {
         "hooks": [
           {
             "type": "command",
-            "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"${CLAUDE_PLUGIN_ROOT}/scripts/check-plugin-update.ps1\"",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/run-hook.sh\" check-plugin-update",
             "timeout": 120
           },
           {
             "type": "command",
-            "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"${CLAUDE_PLUGIN_ROOT}/scripts/load-padroes-projeto.ps1\"",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/run-hook.sh\" load-padroes-projeto",
             "timeout": 15
           }
         ]
@@ -22,7 +22,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"${CLAUDE_PLUGIN_ROOT}/scripts/notify.ps1\" -Message \"Claude precisa da sua interacao\"",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/run-hook.sh\" notify \"Claude precisa da sua interacao\"",
             "async": true,
             "timeout": 20
           }
@@ -34,7 +34,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"${CLAUDE_PLUGIN_ROOT}/scripts/notify.ps1\" -Message \"Claude terminou - aguardando voce\"",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/run-hook.sh\" notify \"Claude terminou - aguardando voce\"",
             "async": true,
             "timeout": 20
           }

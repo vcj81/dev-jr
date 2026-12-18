@@ -217,8 +217,11 @@ def linhas_para_envio(item, dados):
     texto, _ = acentuacao.decodificar(dados)
     if texto is None:
         path = item_to_file(item)
+        # [Alteração] Autor: Junior | Data/Hora: 18/12/2026 13:56
+        # sugere python3 fora do Windows: no macOS o comando "python" não existe
+        python = "python" if os.name == "nt" else "python3"
         sys.exit(f"ERRO: '{path}' não está em UTF-8 — converta antes de enviar:\n"
-                 f'  python "{os.path.join(SCRIPT_DIR, "acentuacao.py")}" --corrigir "{path}"')
+                 f'  {python} "{os.path.join(SCRIPT_DIR, "acentuacao.py")}" --corrigir "{path}"')
     return acentuacao.linhas(texto)
 
 
