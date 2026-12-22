@@ -152,11 +152,11 @@ Se houver faltantes ou itens a corrigir, perguntar com AskUserQuestion antes de 
 Pega cedo o que depois "desconfigura" labels em produção (Padrões de Projeto, seção de acentuação). Rodar o verificador do deploy nos arquivos de texto novos/modificados que vão entrar no commit (deletados ficam de fora; binários ele mesmo ignora):
 
 ```
-python "<base directory>/../dev-deploy-prod/acentuacao.py" <arquivo1> <arquivo2> ...    # Windows
-python3 "<base directory>/../dev-deploy-prod/acentuacao.py" <arquivo1> <arquivo2> ...   # macOS/Linux
+python "<base directory>/../dev-deploy/acentuacao.py" <arquivo1> <arquivo2> ...    # Windows
+python3 "<base directory>/../dev-deploy/acentuacao.py" <arquivo1> <arquivo2> ...   # macOS/Linux
 ```
 
-(`<base directory>` = caminho mostrado em "Base directory for this skill" — o script fica na skill vizinha `dev-deploy-prod`.)
+(`<base directory>` = caminho mostrado em "Base directory for this skill" — o script fica na skill vizinha `dev-deploy`.)
 
 - **ERRO** (arquivo fora de UTF-8, texto corrompido tipo `Ã` + `§` no lugar de `ç`, acento já perdido): mostrar os achados e perguntar com AskUserQuestion — corrigir agora / commitar mesmo assim / cancelar. Corrigir = mostrar a prévia com `--corrigir`, e só com aprovação rodar `--corrigir --aplicar`; acento perdido se corrige redigitando. Depois de corrigir, refazer `git status`/`git diff`.
 - **AVISO**: listar em uma linha por arquivo junto da proposta do passo 4, sem bloquear.
@@ -213,7 +213,7 @@ Perguntar com AskUserQuestion: enviar agora (`git push origin <branch>`) / não 
 
 Encerrar **sempre** sugerindo o próximo passo, como última linha da resposta — vale tanto para push feito quanto para push recusado:
 
-> Próximo passo: `/dev-utils:dev-deploy-prod` para publicar em produção.
+> Próximo passo: `/dev-utils:dev-deploy` para publicar no servidor de testes ou de produção.
 
 A sugestão é só um convite — não invocar a skill nem fazer deploy por conta própria; esperar o usuário pedir.
 

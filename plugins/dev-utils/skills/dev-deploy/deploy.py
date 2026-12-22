@@ -1,20 +1,30 @@
 # -*- coding: utf-8 -*-
-# [Alteração] Autor: vcj81 | Data/Hora: 13/11/2026 11:46
-# documenta a verificação de acentuação (--verificar / --ignorar-acentuacao) no cabeçalho.
+# [Alteração] Autor: Junior | Data/Hora: 22/12/2026 14:25
+# skill renomeada para dev-deploy: destino escolhido a cada execução (--ambiente teste|producao).
 """
-deploy.py — Deploy de itens no servidor IRIS/Caché de PRODUÇÃO via API Atelier.
+deploy.py — Deploy de itens num servidor IRIS/Caché (TESTES ou PRODUÇÃO) via API Atelier.
 
-Uso:
-  python deploy.py --files "src/cls/A/B.cls,src/oth/ibtech/icfpages/x/y.csp"
-  python deploy.py --items "IBTech.A.B.cls,/ibtech/icfpages/x/y.csp"
-  python deploy.py --verificar --files "..."   (só verifica acentuação, não envia nada)
-  python deploy.py --build-menu IBTech.Ca.CCQ.Utils
-  python deploy.py --query "SELECT TOP 5 ..."
+Uso (--ambiente é obrigatório: teste | producao):
+  python deploy.py --ambiente producao --files "src/cls/A/B.cls,src/oth/ibtech/icfpages/x/y.csp"
+  python deploy.py --ambiente teste --items "IBTech.A.B.cls,/ibtech/icfpages/x/y.csp"
+  python deploy.py --ambiente teste --destino            (só mostra o servidor e testa a conexão)
+  python deploy.py --ambiente producao --verificar --files "..."   (só verifica acentuação, não envia nada)
+  python deploy.py --ambiente producao --build-menu IBTech.Ca.CCQ.Utils
+  python deploy.py --ambiente teste --query "SELECT TOP 5 ..."
+
+Dados de conexão (sempre locais, nunca no plugin):
+  - producao: PROD_HOST, PROD_USER, PROD_PASSWORD, PROD_NAMESPACE no .env;
+  - teste: TESTE_* no .env, se houver; senão o servidor salvo no VS Code
+    (intersystems.servers / objectscript.conn do settings.json do repositório ou do
+    usuário) — TESTE_SERVIDOR escolhe qual, se houver mais de um; o .env completa o
+    que faltar (ex.: TESTE_PASSWORD quando a senha está no chaveiro do VS Code).
+  .env em <repo>/.claude/dev-deploy/.env (ver .env.example ao lado deste script); a
+  pasta antiga <repo>/.claude/dev-deploy-prod/ ainda é lida se a nova não existir.
 
 Verificação de acentuação (automática em todo deploy; ver acentuacao.py):
   1. arquivos locais: UTF-8 válido, sem texto corrompido/acento perdido (ERRO bloqueia);
-  2. versão atual em produção (só leitura): acento já quebrado lá, ou palavra que
-     está acentuada em produção e chegaria SEM acento;
+  2. versão atual no servidor de destino (só leitura): acento já quebrado lá, ou palavra
+     que está acentuada no servidor e chegaria SEM acento;
   3. sonda: grava um documento temporário com os acentos usados, lê de volta e
      apaga — se o servidor trocar algum caractere, bloqueia ANTES de mexer nos itens;
   4. depois de gravar cada item: lê de volta e confere as palavras acentuadas —
@@ -23,17 +33,14 @@ Verificação de acentuação (automática em todo deploy; ver acentuacao.py):
 --verificar roda só as etapas 1 e 2 (nada é gravado). --ignorar-acentuacao rebaixa
 os ERROs de acentuação para aviso (usar só com aprovação explícita do usuário).
 
-Antes de enviar, a versão ATUAL de produção dos itens é exportada em XML
-(rollback) para <repo>/.claude/dev-deploy-prod/backups/AAAAMMDD_HHMMSS_<PacoteRaiz>.xml.
-Pular com --no-backup.
+Em PRODUÇÃO, antes de enviar, a versão ATUAL dos itens é exportada em XML (rollback)
+para <repo>/.claude/dev-deploy/backups/AAAAMMDD_HHMMSS_<PacoteRaiz>.xml. Pular com
+--no-backup. No servidor de TESTES não há backup.
 
 O script roda como skill de um plugin (compartilhado entre projetos) — por isso
 REPO_ROOT é sempre o diretório atual (execute com cwd na raiz do repo alvo, como
 já indicam os comandos do SKILL.md), nunca calculado a partir de onde o script
 está instalado.
-
-Configuração: arquivo <repo>/.claude/dev-deploy-prod/.env (ver .env.example ao
-lado deste script — fica local a cada repositório, nunca no plugin).
 """
 import argparse
 import base64
@@ -61,36 +68,169 @@ acentuacao.console_utf8()
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 # Repo alvo = diretório de onde o script é chamado (sempre a raiz do projeto)
 REPO_ROOT = os.getcwd()
-# Config/segredos/backups ficam no repo alvo, nunca junto do script (que pode
-# estar instalado globalmente como skill de plugin, compartilhado entre repos)
-CONFIG_DIR = os.path.join(REPO_ROOT, ".claude", "dev-deploy-prod")
+# [Alteração] Autor: Junior | Data/Hora: 22/12/2026 14:25
+# config/segredos/backups no repo alvo (.claude/dev-deploy), nunca junto do script; destino
+# (testes ou produção) escolhido por --ambiente e resolvido em configurar(); a pasta antiga
+# .claude/dev-deploy-prod ainda é lida se a nova não tiver o .env.
+CONFIG_DIR = os.path.join(REPO_ROOT, ".claude", "dev-deploy")
+CONFIG_DIR_ANTIGO = os.path.join(REPO_ROOT, ".claude", "dev-deploy-prod")
 ENV_PATH = os.path.join(CONFIG_DIR, ".env")
-BACKUP_DIR = os.path.join(CONFIG_DIR, "backups")
-# Backups ficam só localmente no projeto; mantém apenas os N mais recentes
+# Backups ficam só localmente no projeto; mantém apenas os N mais recentes por ambiente
 BACKUP_KEEP = 3
 
+AMBIENTES = {
+    "teste": {"nome": "TESTES", "texto": "testes", "prefixo": "TESTE"},
+    "producao": {"nome": "PRODUÇÃO", "texto": "produção", "prefixo": "PROD"},
+}
+CAMPOS = ("HOST", "USER", "PASSWORD", "NAMESPACE")
 
-def load_env():
-    env = {}
-    if not os.path.isfile(ENV_PATH):
-        example = os.path.join(SCRIPT_DIR, ".env.example")
-        sys.exit(f"ERRO: {ENV_PATH} não existe. Copie {example} pra lá e preencha.")
-    with open(ENV_PATH, encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            k, v = line.split("=", 1)
-            env[k.strip()] = v.strip()
-    for k in ("PROD_HOST", "PROD_USER", "PROD_PASSWORD", "PROD_NAMESPACE"):
-        if not env.get(k):
-            sys.exit(f"ERRO: variável {k} ausente no .env")
-    return env
+# Preenchidos por configurar(ambiente) antes de qualquer chamada ao servidor.
+AMB_NOME = AMB_TXT = BASE = AUTH = BACKUP_DIR = ""
+ENV = {}
 
 
-ENV = load_env()
-BASE = f"http://{ENV['PROD_HOST']}/api/atelier/v1/{ENV['PROD_NAMESPACE']}"
-AUTH = base64.b64encode(f"{ENV['PROD_USER']}:{ENV['PROD_PASSWORD']}".encode()).decode()
+def ler_env_arquivo():
+    """Variáveis do .env local: pasta nova, senão a antiga. Devolve (dict, caminho ou None)."""
+    for pasta in (CONFIG_DIR, CONFIG_DIR_ANTIGO):
+        caminho = os.path.join(pasta, ".env")
+        if not os.path.isfile(caminho):
+            continue
+        env = {}
+        with open(caminho, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                env[k.strip()] = v.strip()
+        return env, caminho
+    return {}, None
+
+
+def ler_jsonc(caminho):
+    """settings.json do VS Code (JSON com comentários e vírgula sobrando); {} se não der para ler."""
+    try:
+        with open(caminho, encoding="utf-8-sig") as f:
+            texto = f.read()
+    except OSError:
+        return {}
+    saida, i, n = [], 0, len(texto)
+    while i < n:
+        if texto[i] == '"':
+            j = i + 1
+            while j < n and texto[j] != '"':
+                j += 2 if texto[j] == "\\" else 1
+            saida.append(texto[i:j + 1])
+            i = j + 1
+        elif texto.startswith("//", i):
+            j = texto.find("\n", i)
+            i = n if j < 0 else j
+        elif texto.startswith("/*", i):
+            j = texto.find("*/", i + 2)
+            i = n if j < 0 else j + 2
+        else:
+            saida.append(texto[i])
+            i += 1
+    try:
+        return json.loads(re.sub(r",(\s*[}\]])", r"\1", "".join(saida)))
+    except ValueError:
+        return {}
+
+
+def settings_vscode():
+    """[(caminho, config)] dos settings.json do VS Code: o do repositório primeiro, depois o do usuário."""
+    caminhos = [os.path.join(REPO_ROOT, ".vscode", "settings.json")]
+    home = os.path.expanduser("~")
+    for app in ("Code", "Code - Insiders", "Cursor"):
+        if sys.platform == "win32":
+            caminhos.append(os.path.join(os.environ.get("APPDATA", ""), app, "User", "settings.json"))
+        elif sys.platform == "darwin":
+            caminhos.append(os.path.join(home, "Library", "Application Support", app, "User", "settings.json"))
+        else:
+            caminhos.append(os.path.join(home, ".config", app, "User", "settings.json"))
+    return [(c, ler_jsonc(c)) for c in caminhos if os.path.isfile(c)]
+
+
+def servidor_vscode(nome_pedido):
+    """Servidor de testes salvo no VS Code. Devolve (dados, origem) ou (None, motivo).
+
+    Qual servidor: TESTE_SERVIDOR do .env; senão o "server" do objectscript.conn; senão o
+    único de intersystems.servers; senão o único cujo nome/descrição indica teste/homologação.
+    """
+    servidores, conn = {}, {}
+    for caminho, cfg in settings_vscode():
+        for nome, srv in (cfg.get("intersystems.servers") or {}).items():
+            if isinstance(srv, dict) and nome not in servidores:
+                servidores[nome] = (srv, caminho)
+        if not conn and isinstance(cfg.get("objectscript.conn"), dict):
+            conn = dict(cfg["objectscript.conn"], _arquivo=caminho)
+    nome = nome_pedido or conn.get("server")
+    if not nome and conn.get("host"):
+        # objectscript.conn antigo, com host/porta direto (sem servidor nomeado)
+        porta = f":{conn['port']}" if conn.get("port") else ""
+        return ({"HOST": f"{conn['host']}{porta}", "USER": conn.get("username", ""),
+                 "PASSWORD": conn.get("password", ""), "NAMESPACE": conn.get("ns", ""),
+                 "URL": f"{conn.get('scheme') or 'http'}://{conn['host']}{porta}"},
+                f"objectscript.conn em {conn['_arquivo']}")
+    if not nome:
+        candidatos = [n for n, (srv, _) in servidores.items()
+                      if re.search(r"hml|homolog|test|dev", f"{n} {srv.get('description', '')}", re.I)]
+        if len(servidores) == 1:
+            nome = next(iter(servidores))
+        elif len(candidatos) == 1:
+            nome = candidatos[0]
+        elif not servidores:
+            return None, "nenhum servidor em intersystems.servers no settings.json do VS Code"
+        else:
+            return None, ("mais de um servidor no VS Code (" + ", ".join(sorted(servidores)) +
+                          ") — indique qual em TESTE_SERVIDOR no .env")
+    if nome not in servidores:
+        return None, f"servidor '{nome}' não está em intersystems.servers do VS Code"
+    srv, caminho = servidores[nome]
+    web = srv.get("webServer") or {}
+    if not web.get("host"):
+        return None, f"servidor '{nome}' do VS Code sem webServer.host"
+    porta = f":{web['port']}" if web.get("port") else ""
+    prefixo = "/" + web["pathPrefix"].strip("/") if web.get("pathPrefix") else ""
+    ns = conn.get("ns") if conn.get("server") == nome and conn.get("ns") else srv.get("namespace", "")
+    return ({"HOST": f"{web['host']}{porta}", "USER": srv.get("username", ""),
+             "PASSWORD": srv.get("password", ""), "NAMESPACE": ns,
+             "URL": f"{web.get('scheme') or 'http'}://{web['host']}{porta}{prefixo}"},
+            f"VS Code, servidor '{nome}' em {caminho}")
+
+
+def configurar(ambiente):
+    """Resolve os dados de conexão do ambiente escolhido e prepara BASE/AUTH/backups."""
+    global AMB_NOME, AMB_TXT, ENV, BASE, AUTH, BACKUP_DIR
+    amb = AMBIENTES[ambiente]
+    px = amb["prefixo"]
+    arquivo, caminho_env = ler_env_arquivo()
+    cfg = {k: arquivo.get(f"{px}_{k}", "") for k in CAMPOS}
+    cfg["URL"] = arquivo.get(f"{px}_URL", "")
+    origem = caminho_env
+    if ambiente == "teste" and not cfg["HOST"]:
+        vs, info = servidor_vscode(arquivo.get("TESTE_SERVIDOR", ""))
+        if vs is None:
+            sys.exit(f"ERRO: dados do servidor de TESTES não encontrados: {info}.\n"
+                     f"Preencha TESTE_HOST, TESTE_USER, TESTE_PASSWORD e TESTE_NAMESPACE em {ENV_PATH} "
+                     f"(modelo: {os.path.join(SCRIPT_DIR, '.env.example')}).")
+        # o .env completa o que o VS Code não tem (ex.: senha guardada no chaveiro)
+        for k in CAMPOS:
+            cfg[k] = cfg[k] or vs.get(k, "")
+        cfg["URL"] = cfg["URL"] or vs["URL"]
+        origem = info + (f" + {caminho_env}" if caminho_env and any(arquivo.get(f"{px}_{k}") for k in CAMPOS) else "")
+    faltando = [f"{px}_{k}" for k in CAMPOS if not cfg[k]]
+    if faltando:
+        onde = caminho_env or f"{ENV_PATH} (não existe: copie {os.path.join(SCRIPT_DIR, '.env.example')} pra lá)"
+        sys.exit(f"ERRO: faltam dados de conexão do servidor de {amb['nome']}: {', '.join(faltando)}.\n"
+                 f"Preencha em {onde}.")
+    cfg["URL"] = (cfg["URL"] or f"http://{cfg['HOST']}").rstrip("/")
+    AMB_NOME, AMB_TXT, ENV = amb["nome"], amb["texto"], cfg
+    BASE = f"{cfg['URL']}/api/atelier/v1/{cfg['NAMESPACE']}"
+    AUTH = base64.b64encode(f"{cfg['USER']}:{cfg['PASSWORD']}".encode()).decode()
+    BACKUP_DIR = os.path.join(CONFIG_DIR, "backups")
+    print(f"Destino: servidor de {AMB_NOME} — {cfg['URL']} ns {cfg['NAMESPACE']} "
+          f"(usuário {cfg['USER']}; dados de {origem})")
 
 
 def req(method, url, payload=None, timeout=120):
@@ -107,6 +247,11 @@ def req(method, url, payload=None, timeout=120):
             return e.code, json.loads(body)
         except Exception:
             return e.code, {"raw": body[:1000]}
+    # [Alteração] Autor: Junior | Data/Hora: 22/12/2026 14:25
+    # servidor fora do ar/inacessível (comum no de testes): mensagem clara em vez de traceback.
+    except (urllib.error.URLError, OSError) as e:
+        sys.exit(f"ERRO: sem resposta do servidor de {AMB_NOME or 'destino'} ({url.split('/api/')[0]}): "
+                 f"{getattr(e, 'reason', e)}")
 
 
 def doc_url(item):
@@ -142,7 +287,9 @@ def check_connection():
     s, b = req("GET", BASE, timeout=15)
     if s != 200:
         sys.exit(f"ERRO: sem conexão com {BASE} (HTTP {s}): {json.dumps(b)[:300]}")
-    print(f"Conexão ok: {ENV['PROD_HOST']} ns {ENV['PROD_NAMESPACE']}")
+    # [Alteração] Autor: Junior | Data/Hora: 22/12/2026 14:25
+    # mostra o ambiente (testes/produção) junto do host, com os dados resolvidos por configurar().
+    print(f"Conexão ok com o servidor de {AMB_NOME}: {ENV['URL']} ns {ENV['NAMESPACE']}")
 
 
 # [Alteração] Autor: vcj81 | Data/Hora: 13/11/2026 11:46
@@ -181,14 +328,16 @@ def bloquear(motivo, ignorar):
              "(só com aprovação do usuário), repita com --ignorar-acentuacao.")
 
 
+# [Alteração] Autor: Junior | Data/Hora: 22/12/2026 14:25
+# usa a URL do ambiente escolhido (testes ou produção) em vez de PROD_HOST fixo.
 def servidor_unicode():
-    """Diz se o servidor de produção é Unicode: (True|False|None, texto da versão).
+    """Diz se o servidor de destino é Unicode: (True|False|None, texto da versão).
 
     A versão vem de GET /api/atelier/ — ex.: "Cache for Windows (x86-64) 2018.1 (Build 184U)".
     O "U" no fim do build indica instalação Unicode; IRIS é sempre Unicode. Num Caché
     8-bit, caractere fora do Latin-1 (aspas curvas, travessão, emoji) não é gravado.
     """
-    s, b = req("GET", f"http://{ENV['PROD_HOST']}/api/atelier/", timeout=15)
+    s, b = req("GET", f"{ENV['URL']}/api/atelier/", timeout=15)
     versao = (((b.get("result") or {}).get("content") or {}).get("version") or "") if s == 200 else ""
     if "IRIS" in versao.upper():
         return True, versao
@@ -239,18 +388,20 @@ def verificar_locais(items, locais, unicode_srv, ignorar=False):
         bloquear(f"{total[ERRO]} erro(s) de acentuação nos arquivos locais", ignorar)
 
 
+# [Alteração] Autor: Junior | Data/Hora: 22/12/2026 14:25
+# mensagens citam o ambiente escolhido (testes/produção) em vez de "produção" fixo.
 def comparar_com_producao(items, enviar):
-    """Etapa 2 — só leitura: compara com a versão ATUAL de produção.
+    """Etapa 2 — só leitura: compara com a versão ATUAL no servidor de destino.
 
-    Mostra (a) se produção já está hoje com acento quebrado — o deploy corrige — e
-    (b) palavras acentuadas em produção que no arquivo local aparecem SEM acento
+    Mostra (a) se o servidor já está hoje com acento quebrado — o deploy corrige — e
+    (b) palavras acentuadas no servidor que no arquivo local aparecem SEM acento
     ("Usuário" virou "Usuario"), sinal de arquivo que perdeu a acentuação.
     """
-    print("\n== Acentuação: versão atual em produção (só leitura) ==")
+    print(f"\n== Acentuação: versão atual no servidor de {AMB_TXT} (só leitura) ==")
     for item in items:
         s, b = req("GET", doc_url(item), timeout=30)
         if s != 200:
-            print(f"  novo  {item} (ainda não existe em produção)")
+            print(f"  novo  {item} (ainda não existe no servidor de {AMB_TXT})")
             continue
         remoto = conteudo_doc(b)
         quebrados = [a for a in acentuacao.analisar_linhas(remoto, checar_latin1=False) if a.nivel == ERRO]
@@ -260,12 +411,13 @@ def comparar_com_producao(items, enviar):
             continue
         print(f"  {item}")
         if quebrados:
-            print(f"    [INFO] produção HOJE já tem {len(quebrados)} linha(s) com acento quebrado — "
+            print(f"    [INFO] o servidor de {AMB_TXT} HOJE já tem {len(quebrados)} linha(s) com acento quebrado — "
                   "este deploy substitui pelo conteúdo local (que passou na etapa 1)")
             for a in quebrados[:3]:
                 print(f"        linha {a.linha}: {a.trecho}")
         if perdidos:
-            print("    [AVISO] palavras acentuadas em produção chegariam SEM acento (conferir com a homologação):")
+            print(f"    [AVISO] palavras acentuadas no servidor de {AMB_TXT} chegariam SEM acento "
+                  "(conferir com a versão em que a tela está certa):")
             print("        " + ", ".join(f"'{antes}' → '{depois}'" for antes, depois in perdidos[:8]))
 
 
@@ -277,7 +429,9 @@ def sonda_encoding(items, enviar, ignorar=False):
     o deploy é bloqueado. Testa os dois caminhos de gravação que existem: classe/
     rotina (vai para o banco) e página CSP (vira arquivo no disco do servidor).
     """
-    print("\n== Acentuação: sonda de gravação em produção ==")
+    # [Alteração] Autor: Junior | Data/Hora: 22/12/2026 14:25
+    # cita o ambiente escolhido (testes/produção).
+    print(f"\n== Acentuação: sonda de gravação no servidor de {AMB_TXT} ==")
 
     def acentuados(grupo):
         """Caracteres não-ASCII visíveis usados pelos itens do grupo, sem repetição."""
@@ -329,7 +483,9 @@ def sonda_encoding(items, enviar, ignorar=False):
             print(f"  [ERRO] {tipo}: o servidor ALTEROU caracteres na gravação")
             print("        " + descrever_troca(amostra, recebido))
     if falhas:
-        bloquear("o servidor de produção não grava os acentos destes arquivos sem alterá-los "
+        # [Alteração] Autor: Junior | Data/Hora: 22/12/2026 14:25
+        # cita o ambiente escolhido (testes/produção).
+        bloquear(f"o servidor de {AMB_TXT} não grava os acentos destes arquivos sem alterá-los "
                  "(ver sonda acima)", ignorar)
 
 
@@ -401,8 +557,10 @@ def preparar(items, ignorar=False):
     return unicode_srv, enviar
 
 
+# [Alteração] Autor: Junior | Data/Hora: 22/12/2026 14:25
+# docstring cita o servidor de destino (testes ou produção) em vez de "produção".
 def verificar(items):
-    """--verificar: roda só as etapas que não gravam nada em produção."""
+    """--verificar: roda só as etapas que não gravam nada no servidor."""
     check_connection()
     preparar(items)
     print("\nVerificação concluída sem erros de acentuação. No deploy, antes de enviar os itens, "
@@ -446,7 +604,9 @@ def backup_items(items):
         if s == 200:
             existing.append(item)
         else:
-            print(f"BACKUP: '{item}' não existe em produção (item novo) — sem versão anterior")
+# [Alteração] Autor: Junior | Data/Hora: 22/12/2026 14:25
+            # cita o ambiente escolhido (testes/produção).
+            print(f"BACKUP: '{item}' não existe no servidor de {AMB_TXT} (item novo) — sem versão anterior")
     if not existing:
         print("BACKUP: nenhum item pré-existente; nada a exportar.")
         return None
@@ -534,7 +694,11 @@ def deploy(items, skip_backup=False, ignorar=False):
     _, enviar = preparar(items, ignorar)
     sonda_encoding(items, enviar, ignorar)
     backup = None
-    if not skip_backup:
+    # [Alteração] Autor: Junior | Data/Hora: 22/12/2026 14:25
+    # backup XML só em produção; no servidor de testes não é feito.
+    if AMB_NOME != AMBIENTES["producao"]["nome"]:
+        print(f"BACKUP: não é feito no servidor de {AMB_NOME}.")
+    elif not skip_backup:
         backup = backup_items(items)
 
     print("\n== Envio ==")
@@ -556,8 +720,10 @@ def deploy(items, skip_backup=False, ignorar=False):
             qtd = sum(acentuacao.palavras_acentuadas(lines).values())
             print(f"  acentos conferidos após gravar: ok ({qtd} palavra(s) acentuada(s))")
     if divergentes and not ignorar:
+        # [Alteração] Autor: Junior | Data/Hora: 22/12/2026 14:25
+        # cita testes entre os casos sem backup.
         rollback = (f'importar o backup "{backup}" ($system.OBJ.Load("<caminho>.xml","cuk") ou Studio)'
-                    if backup else "sem backup desta rodada (itens novos ou --no-backup)")
+                    if backup else "sem backup desta rodada (testes, itens novos ou --no-backup)")
         sys.exit("\nCOMPILAÇÃO CANCELADA: o servidor gravou os acentos diferente do arquivo local.\n"
                  f"Itens JÁ ENVIADOS mas NÃO compilados: {', '.join(items)}\n"
                  "(páginas CSP com autocompile podem já estar servindo o conteúdo novo)\n"
@@ -581,9 +747,11 @@ def deploy(items, skip_backup=False, ignorar=False):
         alertas = [i for i in csps if conferir_csp_compilado(i, enviar[i])]
         if alertas:
             rollback = f'importar o backup "{backup}"' if backup else "sem backup desta rodada"
+            # [Alteração] Autor: Junior | Data/Hora: 22/12/2026 14:25
+            # cita o ambiente escolhido (testes/produção); a causa não supõe mais "homologação".
             sys.exit(f"\nALERTA: deploy concluído, mas {len(alertas)} página(s) compilaram com acento quebrado: "
-                     f"{', '.join(alertas)}.\nProvável causa: o compilador CSP de produção lê o arquivo com "
-                     "codificação diferente da homologação. Testar a tela agora; para desfazer: "
+                     f"{', '.join(alertas)}.\nProvável causa: o compilador CSP do servidor de {AMB_TXT} lê o "
+                     "arquivo com codificação diferente da esperada. Testar a tela agora; para desfazer: "
                      f"{rollback}.")
 
 
@@ -620,20 +788,37 @@ def run_query(sql):
 
 
 def main():
-    p = argparse.ArgumentParser(description="Deploy em produção via API Atelier")
+    # [Alteração] Autor: Junior | Data/Hora: 22/12/2026 14:25
+    # destino obrigatório a cada execução (--ambiente teste|producao) e --destino para só
+    # mostrar o servidor resolvido e testar a conexão, sem enviar nada.
+    p = argparse.ArgumentParser(description="Deploy num servidor IRIS/Caché (testes ou produção) via API Atelier")
+    p.add_argument("--ambiente", required=True, choices=sorted(AMBIENTES),
+                   help="Servidor de destino: teste ou producao")
+    p.add_argument("--destino", action="store_true",
+                   help="Só mostra o servidor de destino e testa a conexão; não envia nada")
     p.add_argument("--files", help="Arquivos do repo separados por vírgula (mapeados para itens)")
     p.add_argument("--items", help="Itens já no formato Caché separados por vírgula")
     p.add_argument("--build-menu", metavar="CLASSE", help="Executa buildMenu da classe Utils informada")
     p.add_argument("--query", help="Executa uma consulta SQL e mostra o resultado")
-    p.add_argument("--no-backup", action="store_true", help="Pula o backup XML pré-deploy")
-    # [Alteração] Autor: vcj81 | Data/Hora: 13/11/2026 11:46
-    # opções da verificação de acentuação (ver cabeçalho do arquivo).
+    # [Alteração] Autor: Junior | Data/Hora: 22/12/2026 14:25
+    # ajuda avisa que o backup só existe em produção.
+    p.add_argument("--no-backup", action="store_true",
+                   help="Pula o backup XML pré-deploy (só existe em produção)")
+    # [Alteração] Autor: Junior | Data/Hora: 22/12/2026 14:25
+    # opções da verificação de acentuação (ver cabeçalho); a ajuda cita o servidor de destino.
     p.add_argument("--verificar", action="store_true",
-                   help="Só verifica acentuação dos itens (arquivos locais + produção, só leitura); não envia nada")
+                   help="Só verifica acentuação dos itens (arquivos locais + servidor de destino, só leitura); "
+                        "não envia nada")
     p.add_argument("--ignorar-acentuacao", action="store_true",
                    help="Rebaixa os ERROs de acentuação para aviso (só com aprovação explícita do usuário)")
     a = p.parse_args()
 
+    # [Alteração] Autor: Junior | Data/Hora: 22/12/2026 14:25
+    # resolve os dados de conexão do ambiente escolhido antes de qualquer chamada ao servidor.
+    configurar(a.ambiente)
+    if a.destino:
+        check_connection()
+        return
     if a.query:
         run_query(a.query)
         return
@@ -655,10 +840,12 @@ def main():
     if a.items:
         items += [i.strip() for i in a.items.split(",") if i.strip()]
     if not items:
-        p.error("informe --files, --items, --build-menu ou --query")
-    # [Alteração] Autor: vcj81 | Data/Hora: 13/11/2026 11:46
-    # --verificar para antes do envio; o deploy recebe a opção --ignorar-acentuacao.
-    print("Itens para " + ("VERIFICAÇÃO de acentuação" if a.verificar else "deploy em PRODUÇÃO") + ":")
+        # [Alteração] Autor: Junior | Data/Hora: 22/12/2026 14:25
+        # lista também a nova opção --destino.
+        p.error("informe --files, --items, --destino, --build-menu ou --query")
+    # [Alteração] Autor: Junior | Data/Hora: 22/12/2026 14:25
+    # --verificar para antes do envio; o título cita o ambiente escolhido (testes/produção).
+    print("Itens para " + ("VERIFICAÇÃO de acentuação" if a.verificar else f"deploy em {AMB_NOME}") + ":")
     for i in items:
         print("  -", i)
     if a.verificar:

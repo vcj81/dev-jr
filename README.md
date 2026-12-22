@@ -17,7 +17,7 @@ Não é mais uma skill/comando: o conteúdo de `instrucoes/padroes-projeto.md` �
 ## Skills
 
 - **dev-commit-push** — commit + push com aprovação prévia obrigatória da mensagem e dos arquivos; antes de propor o commit, confere o comentário de cada linha/bloco alterado — `[Alteração]` com `Autor: <usuário do GitHub>` (resolvido via `gh api user`, com fallback `git config user.name`), Data/Hora e o que mudou, substituindo comentários de alterações anteriores daquele trecho; nada de cabeçalho ou texto explicativo no começo de páginas, classes e arquivos, nem em arquivo novo — e checa a acentuação/encoding dos arquivos do commit. Trabalha em três modos (commit direto na MAIN, acumular na branch DEV, promover DEV → MAIN); no commit direto na MAIN, confere **sempre** se a DEV tem commits ainda não promovidos (local e `origin/DEV`) e, se tiver, lista esses commits e pergunta se quer promover antes, commitar só na MAIN, salvar na DEV ou cancelar
-- **dev-deploy-prod** — deploy de classes/páginas num servidor IRIS/Caché de produção via API Atelier, com aprovação prévia da lista de itens, backup XML automático (rollback) e retenção dos 3 mais recentes. **Verificação de acentuação** em todo deploy (`acentuacao.py`): bloqueia arquivo fora de UTF-8 ou com acento corrompido, compara com a versão atual de produção, testa a gravação no servidor com uma sonda temporária antes de enviar, confere cada item depois de gravado (divergência cancela a compilação) e confere as páginas CSP compiladas; `--verificar` roda só a parte que não grava nada. Config/segredos/backups ficam sempre no repositório alvo (`.claude/dev-deploy-prod/`), nunca no plugin — espera repo com estrutura `src/cls`, `src/mac`, `src/inc`, `src/oth`
+- **dev-deploy** (antigo `dev-deploy-prod`) — deploy de classes/páginas num servidor IRIS/Caché via API Atelier. **Pergunta sempre o destino: servidor de testes ou de produção** (`--ambiente teste|producao`) e busca os dados de conexão salvos localmente — produção no `.env` do repositório; testes no `.env` (`TESTE_*`) ou, se não houver, no servidor cadastrado no VS Code (`intersystems.servers` / `objectscript.conn`). Aprovação prévia da lista de itens, backup XML automático só em produção (rollback) e retenção dos 3 mais recentes. **Verificação de acentuação** em todo deploy (`acentuacao.py`): bloqueia arquivo fora de UTF-8 ou com acento corrompido, compara com a versão atual do servidor de destino, testa a gravação no servidor com uma sonda temporária antes de enviar, confere cada item depois de gravado (divergência cancela a compilação) e confere as páginas CSP compiladas; `--verificar` roda só a parte que não grava nada. Config/segredos/backups ficam sempre no repositório alvo (`.claude/dev-deploy/`; a pasta antiga `.claude/dev-deploy-prod/` ainda é lida), nunca no plugin — espera repo com estrutura `src/cls`, `src/mac`, `src/inc`, `src/oth`
 
 ## Instalação em uma máquina nova
 
@@ -70,10 +70,10 @@ plugins/dev-utils/
   scripts/check-plugin-update.{ps1,sh} # atualiza o plugin sozinho no início da sessão quando há versão nova
   scripts/load-padroes-projeto.{ps1,sh} # injeta instrucoes/padroes-projeto.md no contexto da sessão
   skills/dev-commit-push/SKILL.md    # commit com aprovação prévia + comentário só nas linhas/blocos alterados
-  skills/dev-deploy-prod/SKILL.md    # deploy em produção IRIS/Caché (API Atelier)
-  skills/dev-deploy-prod/deploy.py   # script do deploy (config/backups ficam no repo alvo)
-  skills/dev-deploy-prod/acentuacao.py # verificação/correção de acentuação e encoding (usado no deploy e no commit)
-  skills/dev-deploy-prod/.env.example
+  skills/dev-deploy/SKILL.md         # deploy IRIS/Caché em testes ou produção (API Atelier)
+  skills/dev-deploy/deploy.py        # script do deploy (config/backups ficam no repo alvo)
+  skills/dev-deploy/acentuacao.py    # verificação/correção de acentuação e encoding (usado no deploy e no commit)
+  skills/dev-deploy/.env.example
 ```
 
 ## Requisitos
